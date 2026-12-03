@@ -329,7 +329,7 @@ pub type SubmittedWorkDoneClosure = Box<dyn FnOnce() + 'static>;
 #[derive(Debug)]
 pub enum TempResource {
     StagingBuffer(FlushedStagingBuffer),
-    ScratchBuffer(ScratchBuffer),
+    ScratchBuffer(Arc<ScratchBuffer>),
     DestroyedBuffer(DestroyedBuffer),
     DestroyedTexture(DestroyedTexture),
     DestroyedQuerySet(DestroyedQuerySet),
@@ -1829,6 +1829,8 @@ impl Queue {
             update_mode: blas.update_mode,
             // Bypass the submit checks which update this because we don't submit this normally.
             built_index: RwLock::new(rank::BLAS_BUILT_INDEX, Some(built_index)),
+            // a compacted BLAS is never built again, nor updated
+            last_build: Mutex::new(rank::BLAS_LAST_BUILD, Default::default()),
             handle,
             label: new_label,
             tracking_data: TrackingData::new(blas.device.tracker_indices.blas_s.clone()),

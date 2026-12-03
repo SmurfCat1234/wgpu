@@ -1266,6 +1266,7 @@ impl Player {
         wgc::ray_tracing::OwnedBlasBuildEntry {
             blas: self.resolve_blas_id(entry.blas),
             geometries: self.resolve_blas_geometries(entry.geometries),
+            update_mode: entry.update_mode,
         }
     }
 

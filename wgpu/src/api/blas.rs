@@ -178,6 +178,19 @@ pub struct BlasBuildEntry<'a> {
     pub blas: &'a Blas,
     /// Geometries.
     pub geometry: BlasGeometries<'a>,
+    /// [`AccelerationStructureUpdateMode::PreferUpdate`] updates (refits) the
+    /// acceleration structure from its last build instead of building it
+    /// anew, when it allows it: created with `PreferUpdate` and
+    /// [`AccelerationStructureFlags::ALLOW_UPDATE`](crate::AccelerationStructureFlags::ALLOW_UPDATE),
+    /// built before, and built from geometries of the same kinds, formats,
+    /// counts, strides and flags as this one (the vertices may move, the
+    /// indices must stay the same). Otherwise, and with
+    /// [`AccelerationStructureUpdateMode::Build`], it is built anew.
+    ///
+    /// An update is cheaper than a build, and the structure it gives traces
+    /// more slowly the further the geometry moved since its last build: build
+    /// it anew from time to time.
+    pub update_mode: AccelerationStructureUpdateMode,
 }
 static_assertions::assert_impl_all!(BlasBuildEntry<'_>: WasmNotSendSync);
 

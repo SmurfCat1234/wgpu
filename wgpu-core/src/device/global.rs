@@ -1925,6 +1925,8 @@ impl Global {
         profiling::scope!("Device::drop");
         api_log!("Device::drop {device_id:?}");
 
+        // The shared build scratch holds the device (`SharedScratch`).
+        self.hub.devices.get(device_id).build_scratch.lock().release();
         self.hub.devices.remove(device_id);
     }
 

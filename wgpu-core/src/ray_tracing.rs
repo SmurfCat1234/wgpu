@@ -271,15 +271,19 @@ pub enum ValidateAsActionsError {
 
     #[error("Blas {0:?} is newer than the containing Tlas {1:?}")]
     BlasNewerThenTlas(ResourceErrorIdent, ResourceErrorIdent),
+
+    #[error("Blas {0:?} is updated from a build of other geometries, or before it was built (command buffers submitted in another order than they were encoded)")]
+    BlasUpdateWithoutMatchingBuild(ResourceErrorIdent),
 }
 
 impl WebGpuError for ValidateAsActionsError {
     fn webgpu_error_type(&self) -> ErrorType {
         match self {
             Self::DestroyedResource(e) => e.webgpu_error_type(),
-            Self::UsedUnbuiltTlas(..) | Self::UsedUnbuiltBlas(..) | Self::BlasNewerThenTlas(..) => {
-                ErrorType::Validation
-            }
+            Self::UsedUnbuiltTlas(..)
+            | Self::UsedUnbuiltBlas(..)
+            | Self::BlasNewerThenTlas(..)
+            | Self::BlasUpdateWithoutMatchingBuild(..) => ErrorType::Validation,
         }
     }
 }
@@ -312,6 +316,7 @@ pub enum BlasGeometries<'a> {
 pub struct BlasBuildEntry<'a> {
     pub blas_id: BlasId,
     pub geometries: BlasGeometries<'a>,
+    pub update_mode: wgt::AccelerationStructureUpdateMode,
 }
 
 #[derive(Debug, Clone)]
@@ -346,6 +351,9 @@ pub(crate) struct TlasBuild {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AsBuild {
     pub blas_s_built: Vec<Arc<Blas>>,
+    /// What each of `blas_s_built` was built from, in its order: `None` for
+    /// one built outside wgpu (`mark_acceleration_structures_built`).
+    pub blas_s_geometry: Vec<Option<BlasBuildRecord>>,
     pub tlas_s_built: Vec<TlasBuild>,
 }
 
@@ -353,9 +361,51 @@ impl AsBuild {
     pub(crate) fn with_capacity(blas: usize, tlas: usize) -> Self {
         Self {
             blas_s_built: Vec::with_capacity(blas),
+            blas_s_geometry: Vec::with_capacity(blas),
             tlas_s_built: Vec::with_capacity(tlas),
         }
     }
+}
+
+/// What a BLAS update must keep from the build it starts from, for each
+/// geometry: Vulkan (`vkCmdBuildAccelerationStructuresKHR` with
+/// `VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR`), DX12 (`PERFORM_UPDATE`)
+/// and Metal (refit) need the same geometry count, kinds, formats, primitive
+/// and vertex counts and flags. The vertex data may move and change; the
+/// index data must keep the same values, which wgpu cannot check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BlasGeometrySignature {
+    Triangles {
+        vertex_format: VertexFormat,
+        vertex_count: u32,
+        vertex_stride: BufferAddress,
+        index_format: Option<IndexFormat>,
+        index_count: Option<u32>,
+        transform: bool,
+        flags: AccelerationStructureGeometryFlags,
+    },
+    Aabbs {
+        primitive_count: u32,
+        stride: BufferAddress,
+        flags: AccelerationStructureGeometryFlags,
+    },
+}
+
+/// The geometries of a BLAS build, and whether it was encoded as an update.
+#[derive(Debug, Clone)]
+pub(crate) struct BlasBuildRecord {
+    pub signature: Arc<[BlasGeometrySignature]>,
+    pub update: bool,
+}
+
+/// The geometries of a BLAS's last build: the last encoded, which decides
+/// whether the next build can be an update, and the last submitted, which
+/// checks at submission that an update starts from the build it was encoded
+/// after.
+#[derive(Debug, Default)]
+pub(crate) struct BlasLastBuild {
+    pub encoded: Option<Arc<[BlasGeometrySignature]>>,
+    pub submitted: Option<Arc<[BlasGeometrySignature]>>,
 }
 
 #[derive(Debug, Clone)]
@@ -408,6 +458,7 @@ pub type TraceBlasGeometries = OwnedBlasGeometries<IdReferences>;
 pub struct OwnedBlasBuildEntry<R: ReferenceType> {
     pub blas: R::Blas,
     pub geometries: OwnedBlasGeometries<R>,
+    pub update_mode: wgt::AccelerationStructureUpdateMode,
 }
 
 pub type ArcBlasBuildEntry = OwnedBlasBuildEntry<ArcReferences>;

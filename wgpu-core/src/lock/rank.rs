@@ -113,6 +113,8 @@ define_lock_ranks! {
         BUFFER_POOL,
         DEVICE_TRACE,
         DEVICE_USAGE_SCOPES,
+        DEVICE_BUILD_SCRATCH,
+        BLAS_LAST_BUILD,
         HUB_OTHER,
         SHARED_TRACKER_INDEX_ALLOCATOR_INNER,
     }
@@ -123,6 +125,8 @@ define_lock_ranks! {
         TEXTURE_INITIALIZATION_STATUS,
         QUEUE_LIFE_TRACKER,
         BLAS_COMPACTION_STATE,
+        BLAS_LAST_BUILD,
+        DEVICE_BUILD_SCRATCH,
         BUFFER_BIND_GROUPS,
         BUFFER_INITIALIZATION_STATUS,
         BUFFER_POOL,
@@ -138,6 +142,7 @@ define_lock_ranks! {
         // COMMAND_BUFFER_DATA,
     }
     rank DEVICE_COMMAND_INDICES "Device::command_indices" followed by {
+        BLAS_LAST_BUILD,
         BUFFER_POOL,
         QUEUE_PENDING_WRITES,
         QUEUE_LIFE_TRACKER,
@@ -197,6 +202,8 @@ define_lock_ranks! {
 
     // Leaf ranks reachable from the graph above, alphabetical.
     rank BLAS_COMPACTION_STATE "Blas::compaction_state" followed by { }
+    rank BLAS_LAST_BUILD "Blas::last_build" followed by { }
+    rank DEVICE_BUILD_SCRATCH "Device::build_scratch" followed by { }
     rank BUFFER_BIND_GROUPS "Buffer::bind_groups" followed by { }
     rank BUFFER_INITIALIZATION_STATUS "Buffer::initialization_status" followed by { }
     rank BUFFER_POOL "BufferPool::buffers" followed by { }

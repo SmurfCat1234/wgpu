@@ -272,6 +272,9 @@ pub struct Device {
     pub(crate) ordered_texture_usages: wgt::TextureUses,
     pub(crate) instance_flags: wgt::InstanceFlags,
     pub(crate) deferred_destroy: Mutex<Vec<DeferredDestroy>>,
+    /// The scratch buffer acceleration structure builds share
+    /// ([`crate::scratch::SharedScratch`]).
+    pub(crate) build_scratch: Mutex<crate::scratch::SharedScratch>,
     pub(crate) usage_scopes: UsageScopePool,
     pub(crate) indirect_validation: Option<crate::indirect_validation::IndirectValidation>,
     // Optional so that we can late-initialize this after the queue is created.
@@ -557,6 +560,7 @@ impl Device {
             ordered_texture_usages,
             instance_flags,
             deferred_destroy: Mutex::new(rank::DEVICE_DEFERRED_DESTROY, Vec::new()),
+            build_scratch: Mutex::new(rank::DEVICE_BUILD_SCRATCH, Default::default()),
             usage_scopes: Mutex::new(rank::DEVICE_USAGE_SCOPES, Default::default()),
             timestamp_normalizer: OnceCellOrLock::new(),
             indirect_validation,
@@ -5443,6 +5447,9 @@ impl Device {
         // moved into the appropriate buckets, so this function just needs to
         // initiate movement into those buckets, and it can do that by calling
         // "destroy" on all the resources we know about.
+
+        // The shared build scratch holds the device (`SharedScratch`).
+        self.build_scratch.lock().release();
 
         // During these iterations, we discard all errors. We don't care!
         let trackers = self.trackers.lock();
