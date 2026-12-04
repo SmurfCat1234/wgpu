@@ -1470,7 +1470,7 @@ fn tlas_stale_after_blas_update(ctx: TestingContext) {
     fail(
         &ctx.device,
         || ctx.queue.submit([trace]),
-        Some("is newer then the containing Tlas"),
+        Some("is newer than the containing Tlas"),
     );
 
     // A TLAS update is enough to use it again.
