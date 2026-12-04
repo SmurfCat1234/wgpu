@@ -1,16 +1,20 @@
-use alloc::{boxed::Box, sync::Arc};
-use core::mem::ManuallyDrop;
+use alloc::{
+    boxed::Box,
+    sync::{Arc, Weak},
+};
 
 use wgt::BufferUses;
 
 use crate::device::{Device, DeviceError};
 use crate::{hal_label, resource_log};
 
+/// Holds the device weakly, as the device holds one in [`SharedScratch`].
+/// The device destroys that one in its `Drop`.
 #[derive(Debug)]
 pub struct ScratchBuffer {
-    raw: ManuallyDrop<Box<dyn hal::DynBuffer>>,
+    raw: Option<Box<dyn hal::DynBuffer>>,
     size: wgt::BufferAddress,
-    device: Arc<Device>,
+    device: Weak<Device>,
 }
 
 impl ScratchBuffer {
@@ -22,119 +26,207 @@ impl ScratchBuffer {
                     label: hal_label(Some("(wgpu) scratch buffer"), device.instance_flags),
                     size: size.get(),
                     usage: BufferUses::ACCELERATION_STRUCTURE_SCRATCH,
+                    // Long-lived since it is shared between builds.
                     memory_flags: hal::MemoryFlags::empty(),
                 })
                 .map_err(DeviceError::from_hal)?
         };
         Ok(Self {
-            raw: ManuallyDrop::new(raw),
+            raw: Some(raw),
             size: size.get(),
-            device: device.clone(),
+            device: Arc::downgrade(device),
         })
     }
+
     pub(crate) fn raw(&self) -> &dyn hal::DynBuffer {
-        self.raw.as_ref()
+        self.raw
+            .as_deref()
+            .expect("a scratch buffer is only destroyed with its device")
     }
 }
 
 impl Drop for ScratchBuffer {
     fn drop(&mut self) {
+        let Some(raw) = self.raw.take() else {
+            return;
+        };
         resource_log!("Destroy raw ScratchBuffer");
-        // SAFETY: We are in the Drop impl and we don't use self.raw anymore after this point.
-        let raw = unsafe { ManuallyDrop::take(&mut self.raw) };
-        unsafe { self.device.raw().destroy_buffer(raw) };
+        match self.device.upgrade() {
+            Some(device) => unsafe { device.raw().destroy_buffer(raw) },
+            None => log::error!("Leaking a scratch buffer dropped after its device"),
+        }
     }
 }
 
-/// Submissions without a build that needed more than a quarter of the shared
-/// scratch buffer after which it is made again smaller, so that a peak (a
-/// large structure built once) does not keep its memory for the life of the
-/// device (an app submitting ten times a frame at 60 to 200 frames a second
-/// keeps it 30 s to 2 min). Counted in submissions rather than builds: an app
-/// that builds a large structure in full only from time to time (and updates
-/// it, or builds small ones, in between) keeps its buffer instead of
-/// allocating it again at each full build.
+/// Submissions without a build using more than a quarter of the shared buffer
+/// after which the next build shrinks it. Counted in submissions, not builds,
+/// so that small builds between two large ones do not shrink it.
 const SHRINK_AFTER_SUBMISSIONS: u64 = 1 << 16;
 
-/// Granularity of the shared scratch buffer's size, so that structures that
-/// grow by a little at a time do not each cost a new allocation.
+/// Returns `None` to reuse the current buffer, or the size of a new one.
+fn plan(current: Option<u64>, needed: u64, now: u64, last_large: &mut u64) -> Option<u64> {
+    if let Some(current) = current.filter(|&c| c >= needed) {
+        if needed.saturating_mul(4) > current {
+            *last_large = now;
+        }
+        if now.saturating_sub(*last_large) < SHRINK_AFTER_SUBMISSIONS {
+            return None;
+        }
+    }
+    let grown = match current {
+        Some(c) if c < needed => c.saturating_add(c / 4),
+        _ => 0,
+    };
+    *last_large = now;
+    Some(
+        needed
+            .max(grown)
+            .checked_next_multiple_of(SIZE_GRANULARITY)
+            .unwrap_or(needed),
+    )
+}
+
+/// Submissions without any build after which the shared buffer is freed.
+const RELEASE_UNUSED_AFTER_SUBMISSIONS: u64 = 1 << 10;
+
+fn unused(last_used: u64, now: u64) -> bool {
+    now.saturating_sub(last_used) >= RELEASE_UNUSED_AFTER_SUBMISSIONS
+}
+
 const SIZE_GRANULARITY: wgt::BufferAddress = 1 << 20;
 
-/// The scratch buffer that acceleration structure builds share, kept by the
-/// device from one build to the next.
+/// The scratch buffer shared by all acceleration structure builds of a device,
+/// instead of one buffer per build.
 ///
-/// Every `build_acceleration_structures` used to allocate a scratch buffer of
-/// its own and free it once its submission retired. Scratch grows with the
-/// geometry built: past the allocator's block size, each build of a large
-/// structure was a driver allocation and a free, every frame for structures
-/// built every frame (skinned meshes).
-///
-/// Builds now share one buffer. It is safe to share between command buffers
-/// in flight: every build is preceded by a barrier on the scratch buffer
-/// (`ACCELERATION_STRUCTURE_SCRATCH` to itself, a buffer memory barrier on
-/// Vulkan, a UAV barrier on DX12), and command buffers run in submission order
-/// on the device's one queue, so two builds never use it at once. Each build
-/// holds an `Arc` of the buffer in its command buffer's temporary resources,
-/// so a buffer replaced by a larger one is freed once the last submission
-/// using it retired.
-///
-/// The device's `Arc` would keep the device alive through the buffer's own
-/// `Arc<Device>`: the device lets go of it when it is dropped or lost.
+/// Every build starts with a scratch to scratch barrier, and command buffers
+/// execute in submission order on the single queue, so builds never overlap
+/// on it. Each build keeps an `Arc` in its temporary resources, so a replaced
+/// buffer lives until its last submission is done.
 #[derive(Debug, Default)]
 pub(crate) struct SharedScratch {
     buffer: Option<Arc<ScratchBuffer>>,
-    /// The last successful submission when a build needed more than a
-    /// quarter of `buffer`.
     last_large: u64,
+    last_used: u64,
 }
 
 impl SharedScratch {
-    /// A scratch buffer of at least `size` bytes for one build: the shared
-    /// one, made larger when it is too small, or made again smaller once
-    /// [`SHRINK_AFTER_SUBMISSIONS`] went by with no build that needed more
-    /// than a quarter of it.
     pub(crate) fn get(
         &mut self,
         device: &Arc<Device>,
         size: wgt::BufferSize,
     ) -> Result<Arc<ScratchBuffer>, DeviceError> {
-        let needed = size.get();
         let now = device
             .last_successful_submission_index
             .load(core::sync::atomic::Ordering::Acquire);
-        if let Some(buffer) = self.buffer.as_ref().filter(|b| b.size >= needed) {
-            if needed.saturating_mul(4) > buffer.size {
-                self.last_large = now;
-            }
-            if now.saturating_sub(self.last_large) < SHRINK_AFTER_SUBMISSIONS {
-                return Ok(buffer.clone());
-            }
-        }
-        // Grow by at least a quarter, so that a structure growing step by
-        // step does not allocate at every step.
-        let grown = match self.buffer.as_ref() {
-            Some(b) if b.size < needed => b.size.saturating_add(b.size / 4),
-            _ => 0,
+        self.last_used = now;
+        let current = self.buffer.as_ref().map(|b| b.size);
+        let Some(new_size) = plan(current, size.get(), now, &mut self.last_large) else {
+            return Ok(self.buffer.clone().expect("a buffer to reuse"));
         };
-        let size = needed
-            .max(grown)
-            .checked_next_multiple_of(SIZE_GRANULARITY)
-            .and_then(wgt::BufferSize::new)
-            .unwrap_or(size);
-        // the old buffer goes once the builds in flight that use it retired
+        let new_size = wgt::BufferSize::new(new_size).unwrap_or(size);
         self.buffer = None;
-        self.last_large = now;
         log::debug!(
-            "Acceleration structure build scratch: {} bytes for a build of {needed}",
+            "Acceleration structure build scratch: {} bytes for a build of {}",
+            new_size.get(),
             size.get()
         );
-        let buffer = Arc::new(ScratchBuffer::new(device, size)?);
+        let buffer = Arc::new(ScratchBuffer::new(device, new_size)?);
         self.buffer = Some(buffer.clone());
         Ok(buffer)
     }
 
-    /// Lets go of the shared buffer (device dropped or lost).
-    pub(crate) fn release(&mut self) {
-        self.buffer = None;
+    /// The caller drops the returned buffer after releasing the lock.
+    #[must_use]
+    pub(crate) fn take_unused(&mut self, now: u64) -> Option<Arc<ScratchBuffer>> {
+        if unused(self.last_used, now) {
+            self.buffer.take()
+        } else {
+            None
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn release(&mut self) -> Option<Arc<ScratchBuffer>> {
+        self.buffer.take()
+    }
+
+    /// Called from `Device::drop`, when the buffer can no longer upgrade its
+    /// weak reference to the device.
+    pub(crate) fn destroy(&mut self, device: &dyn hal::DynDevice) {
+        let Some(buffer) = self.buffer.take() else {
+            return;
+        };
+        match Arc::try_unwrap(buffer) {
+            Ok(mut buffer) => {
+                if let Some(raw) = buffer.raw.take() {
+                    resource_log!("Destroy raw ScratchBuffer");
+                    unsafe { device.destroy_buffer(raw) };
+                }
+            }
+            Err(_) => log::error!("Leaking a scratch buffer still in use when its device dropped"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{plan, unused, RELEASE_UNUSED_AFTER_SUBMISSIONS, SHRINK_AFTER_SUBMISSIONS};
+
+    const MB: u64 = 1 << 20;
+
+    #[test]
+    fn first_build_allocates_rounded_up() {
+        let mut last = 0;
+        assert_eq!(plan(None, 1, 0, &mut last), Some(MB));
+        assert_eq!(plan(None, 3 * MB + 1, 0, &mut last), Some(4 * MB));
+    }
+
+    #[test]
+    fn builds_that_fit_reuse() {
+        let mut last = 0;
+        for now in 0..1000 {
+            assert_eq!(plan(Some(8 * MB), 8 * MB, now, &mut last), None);
+            assert_eq!(plan(Some(8 * MB), MB, now, &mut last), None);
+        }
+    }
+
+    #[test]
+    fn grows_by_a_quarter_at_least() {
+        let mut last = 0;
+        assert_eq!(plan(Some(100 * MB), 101 * MB, 5, &mut last), Some(125 * MB));
+        assert_eq!(plan(Some(100 * MB), 200 * MB, 5, &mut last), Some(200 * MB));
+        assert_eq!(last, 5);
+    }
+
+    #[test]
+    fn shrinks_only_after_a_long_run_of_small_builds() {
+        let mut last = 0;
+        // a large build at submission 10, then only small ones
+        assert_eq!(plan(Some(64 * MB), 60 * MB, 10, &mut last), None);
+        let end = 10 + SHRINK_AFTER_SUBMISSIONS;
+        assert_eq!(plan(Some(64 * MB), MB, end - 1, &mut last), None);
+        assert_eq!(plan(Some(64 * MB), MB, end, &mut last), Some(MB));
+    }
+
+    #[test]
+    fn freed_once_no_build_used_it_for_a_while() {
+        assert!(!unused(100, 100));
+        assert!(!unused(100, 99 + RELEASE_UNUSED_AFTER_SUBMISSIONS));
+        assert!(unused(100, 100 + RELEASE_UNUSED_AFTER_SUBMISSIONS));
+        // a submission index read before the build's own one
+        assert!(!unused(100, 50));
+    }
+
+    #[test]
+    fn a_large_build_now_and_then_keeps_the_buffer() {
+        let mut last = 0;
+        let mut now = 0;
+        for _ in 0..10 {
+            assert_eq!(plan(Some(64 * MB), 60 * MB, now, &mut last), None);
+            for _ in 0..1000 {
+                now += 30;
+                assert_eq!(plan(Some(64 * MB), MB, now, &mut last), None);
+            }
+        }
     }
 }

@@ -151,6 +151,7 @@ define_lock_ranks! {
         SHARED_TRACKER_INDEX_ALLOCATOR_INNER,
     }
     rank QUEUE_PENDING_WRITES "Queue::pending_writes" followed by {
+        DEVICE_BUILD_SCRATCH,
         BUFFER_MAP_STATE,
         DEVICE_TRACKERS,
         COMMAND_ALLOCATOR_FREE_ENCODERS,
@@ -222,7 +223,8 @@ define_lock_ranks! {
     rank DEVICE_LOST_CLOSURE "Device::device_lost_closure" followed by { }
     rank IDENTITY_MANAGER_VALUES "IdentityManager::values" followed by { }
     rank RESOURCE_POOL_INNER "ResourcePool::inner" followed by { }
-    rank SURFACE_PRESENTATION "Surface::presentation" followed by { }
+    rank SURFACE_PRESENTATION "Surface::presentation" followed by {
+        DEVICE_BUILD_SCRATCH, }
     rank TLAS_BUILT_INDEX "Tlas::built_index" followed by { }
     rank TLAS_DEPENDENCIES "Tlas::dependencies" followed by { }
 

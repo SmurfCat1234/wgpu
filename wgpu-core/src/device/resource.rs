@@ -327,6 +327,7 @@ impl Drop for Device {
         if let Some(timestamp_normalizer) = self.timestamp_normalizer.take() {
             timestamp_normalizer.dispose(self.raw.as_ref());
         }
+        self.build_scratch.lock().destroy(self.raw.as_ref());
         unsafe {
             self.raw.destroy_buffer(zero_buffer);
             self.raw.destroy_bind_group_layout(empty_bgl);
@@ -5448,8 +5449,8 @@ impl Device {
         // initiate movement into those buckets, and it can do that by calling
         // "destroy" on all the resources we know about.
 
-        // The shared build scratch holds the device (`SharedScratch`).
-        self.build_scratch.lock().release();
+        let scratch = self.build_scratch.lock().release();
+        drop(scratch);
 
         // During these iterations, we discard all errors. We don't care!
         let trackers = self.trackers.lock();
