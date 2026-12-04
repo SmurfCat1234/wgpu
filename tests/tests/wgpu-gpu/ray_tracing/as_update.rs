@@ -1418,7 +1418,11 @@ fn several_blas_updates_in_one_call(ctx: TestingContext) {
         submit_update(&ctx, encode(Update, Update), true);
         for (i, scene) in meshes.iter().enumerate() {
             let z = z + i as f32 * 10.0;
-            assert_eq!(scene.trace(&ctx), [Some(z), MISS], "round {round}, mesh {i}");
+            assert_eq!(
+                scene.trace(&ctx),
+                [Some(z), MISS],
+                "round {round}, mesh {i}"
+            );
         }
     }
 }
@@ -1435,8 +1439,11 @@ fn tlas_stale_after_blas_update(ctx: TestingContext) {
     ctx.queue.submit([scene.encode_full(&ctx, Build, Build)]);
     assert_eq!(scene.trace(&ctx), [Some(1.0), MISS]);
 
-    ctx.queue
-        .write_buffer(&scene.vertices, 0, bytemuck::cast_slice(&triangle(0.0, 2.0)));
+    ctx.queue.write_buffer(
+        &scene.vertices,
+        0,
+        bytemuck::cast_slice(&triangle(0.0, 2.0)),
+    );
     submit_update(
         &ctx,
         scene.encode_blas(&ctx, BlasInputs::vertices(&[3]), Update),
@@ -1491,7 +1498,11 @@ fn long_update_chain(ctx: TestingContext) {
 
     for step in 0..300u32 {
         // The two triangles swap their depths every step, crossing each other's bounds.
-        let (a, b) = if step % 2 == 0 { (2.0, 7.0) } else { (6.0, 3.0) };
+        let (a, b) = if step % 2 == 0 {
+            (2.0, 7.0)
+        } else {
+            (6.0, 3.0)
+        };
         let a = a + (step % 5) as f32 * 0.25;
         ctx.queue.write_buffer(
             &scene.vertices,
