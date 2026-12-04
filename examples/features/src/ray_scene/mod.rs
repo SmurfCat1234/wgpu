@@ -220,7 +220,6 @@ fn upload_scene_components(
                 &wgpu::CreateBlasDescriptor {
                     label: None,
                     flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
-                    update_mode: wgpu::AccelerationStructureUpdateMode::Build,
                 },
                 wgpu::BlasGeometrySizeDescriptors::Triangles {
                     descriptors: size_desc.clone(),
@@ -252,6 +251,7 @@ fn upload_scene_components(
                 .collect();
 
             wgpu::BlasBuildEntry {
+                mode: wgpu::AccelerationStructureBuildMode::Build,
                 blas,
                 geometry: wgpu::BlasGeometries::TriangleGeometries(triangle_geometries),
             }
@@ -343,7 +343,6 @@ impl crate::framework::Example for Example {
         let tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
             label: None,
             flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: wgpu::AccelerationStructureUpdateMode::Build,
             max_instances: side_count * side_count,
         });
 

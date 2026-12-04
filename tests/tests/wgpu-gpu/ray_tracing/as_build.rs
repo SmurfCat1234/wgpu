@@ -538,7 +538,6 @@ fn build_with_transform(ctx: TestingContext) {
             label: Some("BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE
                 | AccelerationStructureFlags::USE_TRANSFORM,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::Triangles {
             descriptors: vec![blas_size.clone()],
@@ -549,7 +548,6 @@ fn build_with_transform(ctx: TestingContext) {
         label: Some("TLAS"),
         max_instances: 1,
         flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-        update_mode: AccelerationStructureUpdateMode::Build,
     });
     tlas[0] = Some(TlasInstance::new(
         &blas,
@@ -566,6 +564,7 @@ fn build_with_transform(ctx: TestingContext) {
 
     encoder_build.build_acceleration_structures(
         [&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &blas,
             geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
                 size: &blas_size,
@@ -810,7 +809,6 @@ fn test_as_build_format_stride(
         &CreateBlasDescriptor {
             label: Some("BLAS"),
             flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::Triangles {
             descriptors: vec![blas_size.clone()],
@@ -824,6 +822,7 @@ fn test_as_build_format_stride(
         });
     command_encoder.build_acceleration_structures(
         &[BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &blas,
             geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
                 size: &blas_size,
@@ -872,7 +871,6 @@ fn blas_first_vertex(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::Triangles {
             descriptors: vec![blas_size.clone()],
@@ -891,6 +889,7 @@ fn blas_first_vertex(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
 
     let entry = BlasBuildEntry {
+        mode: wgpu::AccelerationStructureBuildMode::Build,
         blas: &blas,
         geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
             size: &blas_size,

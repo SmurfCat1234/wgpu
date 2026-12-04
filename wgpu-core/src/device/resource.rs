@@ -272,6 +272,8 @@ pub struct Device {
     pub(crate) ordered_texture_usages: wgt::TextureUses,
     pub(crate) instance_flags: wgt::InstanceFlags,
     pub(crate) deferred_destroy: Mutex<Vec<DeferredDestroy>>,
+    /// The scratch buffer acceleration structure builds share
+    /// ([`crate::scratch::SharedScratch`]).
     pub(crate) build_scratch: Mutex<crate::scratch::SharedScratch>,
     pub(crate) usage_scopes: UsageScopePool,
     pub(crate) indirect_validation: Option<crate::indirect_validation::IndirectValidation>,

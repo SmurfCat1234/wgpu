@@ -3,12 +3,11 @@ use std::{iter, mem};
 use wgpu::{
     include_wgsl,
     util::{BufferInitDescriptor, DeviceExt},
-    AccelerationStructureFlags, AccelerationStructureGeometryFlags,
-    AccelerationStructureUpdateMode, BindGroupDescriptor, BindGroupEntry, BindingResource,
-    BlasBuildEntry, BlasGeometries, BlasGeometrySizeDescriptors, BlasTriangleGeometry,
-    BlasTriangleGeometrySizeDescriptor, BufferAddress, BufferUsages, CommandEncoderDescriptor,
-    ComputePassDescriptor, ComputePipelineDescriptor, CreateBlasDescriptor, CreateTlasDescriptor,
-    PollType, TlasInstance, VertexFormat,
+    AccelerationStructureFlags, AccelerationStructureGeometryFlags, BindGroupDescriptor,
+    BindGroupEntry, BindingResource, BlasBuildEntry, BlasGeometries, BlasGeometrySizeDescriptors,
+    BlasTriangleGeometry, BlasTriangleGeometrySizeDescriptor, BufferAddress, BufferUsages,
+    CommandEncoderDescriptor, ComputePassDescriptor, ComputePipelineDescriptor,
+    CreateBlasDescriptor, CreateTlasDescriptor, PollType, TlasInstance, VertexFormat,
 };
 use wgpu_macros::gpu_test;
 use wgpu_test::{GpuTestConfiguration, TestParameters, TestingContext};
@@ -46,7 +45,6 @@ fn acceleration_structure_use_after_free(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("blas use after free"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::Triangles {
             descriptors: vec![blas_size.clone()],
@@ -57,7 +55,6 @@ fn acceleration_structure_use_after_free(ctx: TestingContext) {
         label: Some("tlas use after free"),
         max_instances: 1,
         flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-        update_mode: AccelerationStructureUpdateMode::Build,
     });
 
     tlas[0] = Some(TlasInstance::new(
@@ -73,6 +70,7 @@ fn acceleration_structure_use_after_free(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
     encoder.build_acceleration_structures(
         iter::once(&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &blas,
             geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
                 size: &blas_size,

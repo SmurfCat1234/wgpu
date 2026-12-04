@@ -229,7 +229,6 @@ impl crate::framework::Example for Example {
             &wgpu::CreateBlasDescriptor {
                 label: None,
                 flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
-                update_mode: wgpu::AccelerationStructureUpdateMode::Build,
             },
             wgpu::BlasGeometrySizeDescriptors::Triangles {
                 descriptors: vec![blas_geo_size_desc.clone()],
@@ -239,7 +238,6 @@ impl crate::framework::Example for Example {
         let mut tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
             label: None,
             flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: wgpu::AccelerationStructureUpdateMode::Build,
             max_instances: side_count * side_count,
         });
 
@@ -350,6 +348,7 @@ impl crate::framework::Example for Example {
 
         encoder.build_acceleration_structures(
             iter::once(&wgpu::BlasBuildEntry {
+                mode: wgpu::AccelerationStructureBuildMode::Build,
                 blas: &blas,
                 geometry: wgpu::BlasGeometries::TriangleGeometries(vec![
                     wgpu::BlasTriangleGeometry {

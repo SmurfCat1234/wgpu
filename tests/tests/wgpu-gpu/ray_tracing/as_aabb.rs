@@ -4,11 +4,11 @@ use crate::ray_tracing::acceleration_structure_limits;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{
     include_wgsl, AccelerationStructureFlags, AccelerationStructureGeometryFlags,
-    AccelerationStructureUpdateMode, BlasAABBGeometrySizeDescriptor, BlasAabbGeometry,
-    BlasBuildEntry, BlasGeometries, BlasGeometrySizeDescriptors, BlasTriangleGeometry,
-    BlasTriangleGeometrySizeDescriptor, BufferAddress, BufferUsages, CommandEncoderDescriptor,
-    ComputePassDescriptor, ComputePipelineDescriptor, CreateBlasDescriptor, CreateTlasDescriptor,
-    TlasInstance, VertexFormat, AABB_GEOMETRY_MIN_STRIDE,
+    BlasAABBGeometrySizeDescriptor, BlasAabbGeometry, BlasBuildEntry, BlasGeometries,
+    BlasGeometrySizeDescriptors, BlasTriangleGeometry, BlasTriangleGeometrySizeDescriptor,
+    BufferAddress, BufferUsages, CommandEncoderDescriptor, ComputePassDescriptor,
+    ComputePipelineDescriptor, CreateBlasDescriptor, CreateTlasDescriptor, TlasInstance,
+    VertexFormat, AABB_GEOMETRY_MIN_STRIDE,
 };
 use wgpu::{BindGroupDescriptor, BindGroupEntry, BindingResource, BufferDescriptor};
 use wgpu_test::{
@@ -68,7 +68,6 @@ fn aabb_blas_build_and_trace(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("AABB BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::AABBs {
             descriptors: vec![blas_size.clone()],
@@ -79,7 +78,6 @@ fn aabb_blas_build_and_trace(ctx: TestingContext) {
         label: Some("TLAS"),
         max_instances: 1,
         flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-        update_mode: AccelerationStructureUpdateMode::Build,
     });
     tlas[0] = Some(TlasInstance::new(
         &blas,
@@ -95,6 +93,7 @@ fn aabb_blas_build_and_trace(ctx: TestingContext) {
         });
     encoder.build_acceleration_structures(
         [&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &blas,
             geometry: BlasGeometries::AabbGeometries(vec![BlasAabbGeometry {
                 size: &blas_size,
@@ -182,7 +181,6 @@ fn aabb_unaligned_primitive_offset(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::AABBs {
             descriptors: vec![blas_size.clone()],
@@ -194,6 +192,7 @@ fn aabb_unaligned_primitive_offset(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
     encoder.build_acceleration_structures(
         [&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &blas,
             geometry: BlasGeometries::AabbGeometries(vec![BlasAabbGeometry {
                 size: &blas_size,
@@ -233,7 +232,6 @@ fn aabb_invalid_stride(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::AABBs {
             descriptors: vec![blas_size.clone()],
@@ -245,6 +243,7 @@ fn aabb_invalid_stride(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
     encoder.build_acceleration_structures(
         [&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &blas,
             geometry: BlasGeometries::AabbGeometries(vec![BlasAabbGeometry {
                 size: &blas_size,
@@ -291,7 +290,6 @@ fn aabb_geometry_kind_mismatch(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("AABB BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::AABBs {
             descriptors: vec![aabb_blas_size.clone()],
@@ -312,6 +310,7 @@ fn aabb_geometry_kind_mismatch(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
     encoder.build_acceleration_structures(
         [&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &aabb_blas,
             geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
                 size: &tri_size,
@@ -333,7 +332,6 @@ fn aabb_geometry_kind_mismatch(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("tri BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::Triangles {
             descriptors: vec![tri_size.clone()],
@@ -345,6 +343,7 @@ fn aabb_geometry_kind_mismatch(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
     encoder.build_acceleration_structures(
         [&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &tri_blas,
             geometry: BlasGeometries::AabbGeometries(vec![BlasAabbGeometry {
                 size: &aabb_blas_size,
@@ -382,7 +381,6 @@ fn aabb_insufficient_buffer(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::AABBs {
             descriptors: vec![blas_size.clone()],
@@ -394,6 +392,7 @@ fn aabb_insufficient_buffer(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
     encoder.build_acceleration_structures(
         [&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &blas,
             geometry: BlasGeometries::AabbGeometries(vec![BlasAabbGeometry {
                 size: &blas_size,
@@ -442,7 +441,6 @@ fn aabb_primitive_count_exceeds_creation(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::AABBs {
             descriptors: vec![create_desc],
@@ -454,6 +452,7 @@ fn aabb_primitive_count_exceeds_creation(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
     encoder.build_acceleration_structures(
         [&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &blas,
             geometry: BlasGeometries::AabbGeometries(vec![BlasAabbGeometry {
                 size: &build_desc,
@@ -501,7 +500,6 @@ fn aabb_flags_mismatch(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::AABBs {
             descriptors: vec![create_desc.clone()],
@@ -513,6 +511,7 @@ fn aabb_flags_mismatch(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
     encoder.build_acceleration_structures(
         [&BlasBuildEntry {
+            mode: wgpu::AccelerationStructureBuildMode::Build,
             blas: &blas,
             geometry: BlasGeometries::AabbGeometries(vec![BlasAabbGeometry {
                 size: &build_desc,

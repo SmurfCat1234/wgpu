@@ -21,8 +21,9 @@ use crate::{
     init_tracker::MemoryInitKind,
     ray_tracing::{
         ArcBlasAabbGeometry, ArcBlasBuildEntry, ArcBlasGeometries, ArcBlasTriangleGeometry,
-        ArcTlasInstance, ArcTlasPackage, BlasBuildEntry, BlasGeometries,
-        BuildAccelerationStructureError, OwnedBlasBuildEntry, OwnedTlasPackage, TlasPackage,
+        ArcTlasInstance, ArcTlasPackage, BlasBuildEntry, BlasBuildRecord, BlasGeometries,
+        BlasGeometrySignature, BuildAccelerationStructureError, OwnedBlasBuildEntry,
+        OwnedTlasPackage, TlasPackage,
     },
     resource::{Blas, BlasCompactState, Labeled, StagingBuffer, Tlas},
     snatch::SnatchGuard,
@@ -35,6 +36,8 @@ struct BlasStore<'a> {
     blas: Arc<Blas>,
     entries: hal::AccelerationStructureEntries<'a, dyn hal::DynBuffer>,
     scratch_buffer_offset: u64,
+    /// Updated (refit) from its last build rather than built anew.
+    update: bool,
 }
 
 struct UnsafeTlasStore<'a> {
@@ -82,6 +85,7 @@ impl Global {
                 for blas in blas_ids {
                     let blas = hub.blas_s.get(*blas).get()?;
                     build_command.blas_s_built.push(blas);
+                    build_command.blas_s_geometry.push(None);
                 }
 
                 for tlas in tlas_ids {
@@ -155,6 +159,7 @@ impl Global {
                     Ok(ArcBlasBuildEntry {
                         blas: self.resolve_blas_id(blas_entry.blas_id)?,
                         geometries,
+                        mode: blas_entry.mode,
                     })
                 })
                 .collect::<Result<_, BuildAccelerationStructureError>>()?;
@@ -354,9 +359,6 @@ pub(crate) fn build_acceleration_structures(
         ..
     } in &tlas_storage
     {
-        if tlas.update_mode == wgt::AccelerationStructureUpdateMode::PreferUpdate {
-            log::warn!("build_acceleration_structures called with PreferUpdate, but only rebuild is implemented");
-        }
         tlas_descriptors.push(hal::BuildAccelerationStructureDescriptor {
             entries,
             mode: hal::AccelerationStructureBuildMode::Build,
@@ -503,7 +505,26 @@ impl CommandBufferMutable {
                     .unwrap();
 
                     command_index_guard.next_acceleration_structure_build_command_index += 1;
-                    for blas in build.blas_s_built.iter() {
+                    for (blas, geometry) in build.blas_s_built.iter().zip(&build.blas_s_geometry) {
+                        // an update starts from the last build submitted,
+                        // which must be the one it was encoded after
+                        {
+                            let mut last = blas.last_build.lock();
+                            if let Some(BlasBuildRecord {
+                                update: true,
+                                signature,
+                            }) = geometry
+                            {
+                                if blas.built_index.read().is_none()
+                                    || last.submitted.as_ref() != Some(signature)
+                                {
+                                    return Err(ValidateAsActionsError::InvalidUpdateSource(
+                                        blas.error_ident(),
+                                    ));
+                                }
+                            }
+                            last.submitted = geometry.as_ref().map(|g| g.signature.clone());
+                        }
                         let mut state_lock = blas.compacted_state.lock();
                         *state_lock = match *state_lock {
                             BlasCompactState::Compacted => {
@@ -622,6 +643,49 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
         state.tracker.blas_s.insert_single(blas.clone());
 
         build_command.blas_s_built.push(blas.clone());
+
+        // what an update must keep from the build it starts from, checked at
+        // submission (`validate_acceleration_structure_actions`)
+        let signature: Arc<[BlasGeometrySignature]> = match &entry.geometries {
+            ArcBlasGeometries::TriangleGeometries(geometries) => geometries
+                .iter()
+                .map(|g| BlasGeometrySignature::Triangles {
+                    vertex_format: g.size.vertex_format,
+                    vertex_count: g.size.vertex_count,
+                    vertex_stride: g.vertex_stride,
+                    index_format: g.size.index_format,
+                    index_count: g.size.index_count,
+                    transform: g.transform_buffer.is_some(),
+                    flags: g.size.flags,
+                })
+                .collect(),
+            ArcBlasGeometries::AabbGeometries(geometries) => geometries
+                .iter()
+                .map(|g| BlasGeometrySignature::Aabbs {
+                    primitive_count: g.size.primitive_count,
+                    stride: g.stride,
+                    flags: g.size.flags,
+                })
+                .collect(),
+        };
+        let update = entry.mode == wgt::AccelerationStructureBuildMode::Update;
+        if update
+            && !blas
+                .flags
+                .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+        {
+            return Err(BuildAccelerationStructureError::UpdateWithoutAllowUpdate(
+                blas.error_ident(),
+            ));
+        }
+        build_command
+            .blas_s_geometry
+            .push(Some(BlasBuildRecord { signature, update }));
+        let blas_scratch_size = if update {
+            blas.size_info.update_scratch_size
+        } else {
+            blas.size_info.build_scratch_size
+        };
 
         match &entry.geometries {
             ArcBlasGeometries::TriangleGeometries(triangle_geometries) => {
@@ -958,7 +1022,7 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                 {
                     let scratch_buffer_offset = *scratch_buffer_blas_size;
                     *scratch_buffer_blas_size = scratch_buffer_blas_size.saturating_add(align_to(
-                        blas.size_info.build_scratch_size,
+                        blas_scratch_size,
                         u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
                     ));
 
@@ -966,6 +1030,7 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                         blas: blas.clone(),
                         entries: hal::AccelerationStructureEntries::Triangles(triangle_entries),
                         scratch_buffer_offset,
+                        update,
                     });
                 }
             }
@@ -1087,7 +1152,7 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                 {
                     let scratch_buffer_offset = *scratch_buffer_blas_size;
                     *scratch_buffer_blas_size = scratch_buffer_blas_size.saturating_add(align_to(
-                        blas.size_info.build_scratch_size,
+                        blas_scratch_size,
                         u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
                     ));
 
@@ -1095,6 +1160,7 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                         blas: blas.clone(),
                         entries: hal::AccelerationStructureEntries::AABBs(aabb_entries),
                         scratch_buffer_offset,
+                        update,
                     });
                 }
             }
@@ -1123,10 +1189,8 @@ fn map_blas<'a>(
         blas,
         entries,
         scratch_buffer_offset,
+        update,
     } = storage;
-    if blas.update_mode == wgt::AccelerationStructureUpdateMode::PreferUpdate {
-        log::debug!("only rebuild implemented")
-    }
     let raw = blas.try_raw(snatch_guard)?;
 
     let state_lock = blas.compacted_state.lock();
@@ -1142,11 +1206,16 @@ fn map_blas<'a>(
     {
         blases_compactable.push((blas.compaction_buffer.as_ref().unwrap().as_ref(), raw));
     }
+    // an update is in place: its source is its destination
     Ok(hal::BuildAccelerationStructureDescriptor {
         entries,
-        mode: hal::AccelerationStructureBuildMode::Build,
+        mode: if *update {
+            hal::AccelerationStructureBuildMode::Update
+        } else {
+            hal::AccelerationStructureBuildMode::Build
+        },
         flags: blas.flags,
-        source_acceleration_structure: None,
+        source_acceleration_structure: update.then_some(raw),
         destination_acceleration_structure: raw,
         scratch_buffer,
         scratch_buffer_offset: *scratch_buffer_offset,

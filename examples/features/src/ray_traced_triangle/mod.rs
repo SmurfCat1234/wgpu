@@ -3,9 +3,9 @@ use std::mem;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{include_wgsl, BufferUsages, IndexFormat, SamplerDescriptor};
 use wgpu::{
-    AccelerationStructureFlags, AccelerationStructureUpdateMode, BlasBuildEntry, BlasGeometries,
-    BlasGeometrySizeDescriptors, BlasTriangleGeometry, BlasTriangleGeometrySizeDescriptor,
-    CreateBlasDescriptor, CreateTlasDescriptor, Tlas, TlasInstance,
+    AccelerationStructureFlags, BlasBuildEntry, BlasGeometries, BlasGeometrySizeDescriptors,
+    BlasTriangleGeometry, BlasTriangleGeometrySizeDescriptor, CreateBlasDescriptor,
+    CreateTlasDescriptor, Tlas, TlasInstance,
 };
 
 use crate::utils;
@@ -138,7 +138,6 @@ impl crate::framework::Example for Example {
             &CreateBlasDescriptor {
                 label: None,
                 flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-                update_mode: AccelerationStructureUpdateMode::Build,
             },
             BlasGeometrySizeDescriptors::Triangles {
                 descriptors: vec![blas_size_desc.clone()],
@@ -149,7 +148,6 @@ impl crate::framework::Example for Example {
             label: None,
             max_instances: 3,
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         });
 
         tlas[0] = Some(TlasInstance::new(
@@ -217,6 +215,7 @@ impl crate::framework::Example for Example {
 
         encoder.build_acceleration_structures(
             Some(&BlasBuildEntry {
+                mode: wgpu::AccelerationStructureBuildMode::Build,
                 blas: &blas,
                 geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
                     size: &blas_size_desc,

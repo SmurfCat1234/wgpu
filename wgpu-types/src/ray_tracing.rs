@@ -57,18 +57,31 @@ pub enum BlasGeometrySizeDescriptors {
     },
 }
 
-#[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-/// Update mode for acceleration structure builds.
-pub enum AccelerationStructureUpdateMode {
-    /// Always perform a full build.
+/// Whether a build of an acceleration structure is a full build or an update (refit).
+///
+/// Same API as gfx-rs/wgpu#11078, for bottom level acceleration structures only.
+pub enum AccelerationStructureBuildMode {
+    /// Build the acceleration structure from scratch.
+    #[default]
     Build,
-    /// If possible, perform an incremental update.
+    /// Update (refit) the acceleration structure in place, starting from its previous build.
     ///
-    /// Not advised for major topology changes.
-    /// (Useful for e.g. skinning)
-    PreferUpdate,
+    /// An update is cheaper than a full build, but the acceleration structure is slower to
+    /// trace after large changes, until its next full build. It is useful for e.g. skinned
+    /// meshes.
+    ///
+    /// The acceleration structure must have been created with
+    /// [`AccelerationStructureFlags::ALLOW_UPDATE`]. Its previous build, submitted before
+    /// this one, must have been made through `build_acceleration_structures` with geometries of
+    /// the same kinds, formats, counts, strides, flags and use of a transform buffer. Buffers
+    /// and offsets may differ. Otherwise, submitting the command buffer fails. A build marked
+    /// with `CommandEncoder::mark_acceleration_structures_built` cannot be updated.
+    ///
+    /// An update must not change the values of the indices, and must not make a primitive active
+    /// or inactive (for example by setting a vertex to NaN). Otherwise the result is undefined.
+    Update,
 }
 
 #[repr(C)]
@@ -80,8 +93,6 @@ pub struct CreateBlasDescriptor<L> {
     pub label: L,
     /// Flags for the bottom level acceleration structure.
     pub flags: AccelerationStructureFlags,
-    /// Update mode for the bottom level acceleration structure.
-    pub update_mode: AccelerationStructureUpdateMode,
 }
 
 impl<L> CreateBlasDescriptor<L> {
@@ -90,7 +101,6 @@ impl<L> CreateBlasDescriptor<L> {
         CreateBlasDescriptor {
             label: fun(&self.label),
             flags: self.flags,
-            update_mode: self.update_mode,
         }
     }
 }
@@ -106,8 +116,6 @@ pub struct CreateTlasDescriptor<L> {
     pub max_instances: u32,
     /// Flags for the bottom level acceleration structure.
     pub flags: AccelerationStructureFlags,
-    /// Update mode for the bottom level acceleration structure.
-    pub update_mode: AccelerationStructureUpdateMode,
 }
 
 impl<L> CreateTlasDescriptor<L> {
@@ -116,7 +124,6 @@ impl<L> CreateTlasDescriptor<L> {
         CreateTlasDescriptor {
             label: fun(&self.label),
             flags: self.flags,
-            update_mode: self.update_mode,
             max_instances: self.max_instances,
         }
     }
@@ -128,8 +135,10 @@ bitflags::bitflags!(
     #[cfg_attr(feature = "serde", serde(transparent))]
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub struct AccelerationStructureFlags: u8 {
-        /// Allow for incremental updates (no change in size), currently this is unimplemented
-        /// and will build as normal (this is fine, update vs build should be unnoticeable)
+        /// Allow builds with [`AccelerationStructureBuildMode::Update`], which refit the
+        /// acceleration structure instead of rebuilding it.
+        ///
+        /// This can make the acceleration structure larger and slower to trace.
         const ALLOW_UPDATE = 1 << 0;
         /// Allow the acceleration structure to be compacted in a copy operation
         /// (`Blas::prepare_for_compaction`, `CommandEncoder::compact_blas`).
