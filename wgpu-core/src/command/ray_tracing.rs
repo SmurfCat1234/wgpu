@@ -24,7 +24,6 @@ use crate::{
         OwnedBlasBuildEntry, OwnedTlasPackage,
     },
     resource::{Blas, BlasCompactState, Labeled, StagingBuffer, Tlas, Trackable},
-    scratch::ScratchBuffer,
     snatch::SnatchGuard,
     track::TrackerIndex,
     FastHashSet,
@@ -384,7 +383,20 @@ pub(crate) fn build_acceleration_structures(
         return Err(crate::device::DeviceError::OutOfMemory.into());
     }
 
-    let scratch_buffer = ScratchBuffer::new(state.device, scratch_size)?;
+    let scratch_buffer = state
+        .device
+        .build_scratch
+        .lock()
+        .get(state.device, scratch_size)?;
+
+    // The scratch buffer is shared with previous builds.
+    input_barriers.push(hal::BufferBarrier::<dyn hal::DynBuffer> {
+        buffer: scratch_buffer.raw(),
+        usage: hal::StateTransition {
+            from: BufferUses::ACCELERATION_STRUCTURE_SCRATCH,
+            to: BufferUses::ACCELERATION_STRUCTURE_SCRATCH,
+        },
+    });
 
     let scratch_buffer_barrier = hal::BufferBarrier::<dyn hal::DynBuffer> {
         buffer: scratch_buffer.raw(),

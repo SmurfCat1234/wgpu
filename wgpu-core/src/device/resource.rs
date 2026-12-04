@@ -304,6 +304,7 @@ pub struct Device {
     pub(crate) deferred_destroy: Mutex<Vec<DeferredDestroy>>,
     /// This closures were created in [`Buffer::drop`] where we do not run them to prevent locking problems.
     pub(crate) deferred_buffer_map_pending_closures: DeferredBufferMapPendingClosures,
+    pub(crate) build_scratch: Mutex<crate::scratch::SharedScratch>,
     pub(crate) usage_scopes: UsageScopePool,
     pub(crate) indirect_validation: Option<crate::indirect_validation::IndirectValidation>,
     // Optional so that we can late-initialize this after the queue is created.
@@ -362,6 +363,7 @@ const _: () = {
             instance_flags,
             deferred_destroy,
             deferred_buffer_map_pending_closures,
+            build_scratch,
             usage_scopes,
             indirect_validation,
             timestamp_normalizer,
@@ -395,6 +397,7 @@ const _: () = {
         _check_bound(instance_flags);
         _check_bound(deferred_destroy);
         _check_bound(deferred_buffer_map_pending_closures);
+        _check_bound(build_scratch);
         _check_bound(usage_scopes);
         _check_bound(indirect_validation);
         _check_bound(timestamp_normalizer);
@@ -446,6 +449,7 @@ impl Drop for Device {
         if let Some(timestamp_normalizer) = self.timestamp_normalizer.take() {
             timestamp_normalizer.dispose(self.raw.as_ref());
         }
+        self.build_scratch.lock().destroy(self.raw.as_ref());
         unsafe {
             self.raw.destroy_buffer(zero_buffer);
             self.raw.destroy_bind_group_layout(empty_bgl);
@@ -728,6 +732,7 @@ impl Device {
                 ordered_texture_usages,
                 instance_flags,
                 deferred_destroy: Mutex::new(rank::DEVICE_DEFERRED_DESTROY, Vec::new()),
+                build_scratch: Mutex::new(rank::DEVICE_BUILD_SCRATCH, Default::default()),
                 usage_scopes: Mutex::new(rank::DEVICE_USAGE_SCOPES, Default::default()),
                 timestamp_normalizer: OnceCell::new(),
                 indirect_validation,
@@ -5719,6 +5724,9 @@ impl Device {
         // moved into the appropriate buckets, so this function just needs to
         // initiate movement into those buckets, and it can do that by calling
         // "destroy" on all the resources we know about.
+
+        let scratch = self.build_scratch.lock().release();
+        drop(scratch);
 
         let trackers = self.trackers.lock();
         let buffers = trackers
