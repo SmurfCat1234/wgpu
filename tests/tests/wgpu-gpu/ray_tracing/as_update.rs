@@ -46,6 +46,10 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
         BLAS_COMPACTION_AFTER_UPDATE,
         DUPLICATE_BLAS_BUILD,
         DUPLICATE_TLAS_BUILD,
+        BLAS_AND_TLAS_UPDATE_IN_ONE_CALL,
+        SEVERAL_BLAS_UPDATES_IN_ONE_CALL,
+        TLAS_STALE_AFTER_BLAS_UPDATE,
+        LONG_UPDATE_CHAIN,
     ]);
 }
 
@@ -1331,4 +1335,173 @@ fn duplicate_tlas_build(ctx: TestingContext) {
         || encoder.finish(),
         Some("more than once in a single build"),
     );
+}
+
+// Review tests: the per-frame path of skinned meshes, several updates in one call, a TLAS left
+// stale by a BLAS update, and long chains of updates.
+
+#[apply(gpu_test!)]
+static BLAS_AND_TLAS_UPDATE_IN_ONE_CALL: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(update_test_parameters())
+    .run_sync(blas_and_tlas_update_in_one_call);
+
+/// A skinned mesh: every frame updates its BLAS and the TLAS that holds it, in one call.
+fn blas_and_tlas_update_in_one_call(ctx: TestingContext) {
+    let mut scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, UPDATABLE, UPDATABLE);
+    ctx.queue.submit([scene.encode_full(&ctx, Build, Build)]);
+    assert_eq!(scene.trace(&ctx), [Some(1.0), MISS]);
+
+    for frame in 0..40 {
+        // The vertices move along z, the instance alternates between the two rays.
+        let z = 1.0 + (frame % 7) as f32;
+        let x = if frame % 2 == 0 { 0.0 } else { 10.0 };
+        ctx.queue
+            .write_buffer(&scene.vertices, 0, bytemuck::cast_slice(&triangle(0.0, z)));
+        scene.tlas[0].as_mut().unwrap().transform = translation(x, 0.0);
+        submit_update(&ctx, scene.encode_full(&ctx, Update, Update), true);
+        let expected = if x == 0.0 {
+            [Some(z), MISS]
+        } else {
+            [MISS, Some(z)]
+        };
+        assert_eq!(scene.trace(&ctx), expected, "frame {frame}");
+    }
+}
+
+#[apply(gpu_test!)]
+static SEVERAL_BLAS_UPDATES_IN_ONE_CALL: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(update_test_parameters())
+    .run_sync(several_blas_updates_in_one_call);
+
+/// Several BLASes of different sizes updated in one call, so with different scratch offsets.
+fn several_blas_updates_in_one_call(ctx: TestingContext) {
+    // Different vertex counts give different scratch sizes; only the first triangle is hit.
+    let meshes = [1usize, 64, 3].map(|triangles| {
+        let mut vertices = triangle(0.0, 1.0).to_vec();
+        for i in 1..triangles {
+            vertices.extend(triangle(100.0 + i as f32 * 3.0, 50.0));
+        }
+        Scene::new(&ctx, &vertices, 1, UPDATABLE, UPDATABLE)
+    });
+    let encode = |blas_mode, tlas_mode| {
+        let entries = meshes
+            .iter()
+            .map(|scene| BlasBuildEntry {
+                blas: &scene.blas,
+                geometry: BlasGeometries::TriangleGeometries(vec![
+                    scene.geometry(&scene.sizes[0], VERTEX_STRIDE)
+                ]),
+                mode: blas_mode,
+            })
+            .collect::<Vec<_>>();
+        let tlases = meshes
+            .iter()
+            .map(|scene| TlasBuildEntry {
+                tlas: &scene.tlas,
+                mode: tlas_mode,
+            })
+            .collect::<Vec<_>>();
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor::default());
+        encoder.build_acceleration_structures(&entries, &tlases);
+        encoder.finish()
+    };
+
+    ctx.queue.submit([encode(Build, Build)]);
+    for (round, z) in [2.0f32, 3.0, 4.0].into_iter().enumerate() {
+        for (i, scene) in meshes.iter().enumerate() {
+            let z = z + i as f32 * 10.0;
+            ctx.queue
+                .write_buffer(&scene.vertices, 0, bytemuck::cast_slice(&triangle(0.0, z)));
+        }
+        submit_update(&ctx, encode(Update, Update), true);
+        for (i, scene) in meshes.iter().enumerate() {
+            let z = z + i as f32 * 10.0;
+            assert_eq!(scene.trace(&ctx), [Some(z), MISS], "round {round}, mesh {i}");
+        }
+    }
+}
+
+#[apply(gpu_test!)]
+static TLAS_STALE_AFTER_BLAS_UPDATE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(update_test_parameters())
+    .run_sync(tlas_stale_after_blas_update);
+
+/// An update moves the BLAS bounds, so a TLAS built before it must be built or updated again
+/// before it is used, as after a full build of the BLAS.
+fn tlas_stale_after_blas_update(ctx: TestingContext) {
+    let scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, UPDATABLE, UPDATABLE);
+    ctx.queue.submit([scene.encode_full(&ctx, Build, Build)]);
+    assert_eq!(scene.trace(&ctx), [Some(1.0), MISS]);
+
+    ctx.queue
+        .write_buffer(&scene.vertices, 0, bytemuck::cast_slice(&triangle(0.0, 2.0)));
+    submit_update(
+        &ctx,
+        scene.encode_blas(&ctx, BlasInputs::vertices(&[3]), Update),
+        true,
+    );
+
+    let bind_group = ctx.device.create_bind_group(&BindGroupDescriptor {
+        label: None,
+        layout: &scene.tracer.pipeline.get_bind_group_layout(0),
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::AccelerationStructure(&scene.tlas),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: scene.tracer.out.as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&CommandEncoderDescriptor::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor::default());
+        pass.set_pipeline(&scene.tracer.pipeline);
+        pass.set_bind_group(0, Some(&bind_group), &[]);
+        pass.dispatch_workgroups(NUM_RAYS as u32, 1, 1);
+    }
+    let trace = encoder.finish();
+    fail(
+        &ctx.device,
+        || ctx.queue.submit([trace]),
+        Some("is newer then the containing Tlas"),
+    );
+
+    // A TLAS update is enough to use it again.
+    submit_update(&ctx, scene.encode_tlas(&ctx, Update), true);
+    assert_eq!(scene.trace(&ctx), [Some(2.0), MISS]);
+}
+
+#[apply(gpu_test!)]
+static LONG_UPDATE_CHAIN: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(update_test_parameters())
+    .run_sync(long_update_chain);
+
+/// Hundreds of updates in a row, then a full build and updates again: hits stay right.
+fn long_update_chain(ctx: TestingContext) {
+    let vertices = [triangle(0.0, 1.0), triangle(10.0, 1.0)].concat();
+    let scene = Scene::new(&ctx, &vertices, 1, UPDATABLE, UPDATABLE);
+    ctx.queue.submit([scene.encode_full(&ctx, Build, Build)]);
+
+    for step in 0..300u32 {
+        // The two triangles swap their depths every step, crossing each other's bounds.
+        let (a, b) = if step % 2 == 0 { (2.0, 7.0) } else { (6.0, 3.0) };
+        let a = a + (step % 5) as f32 * 0.25;
+        ctx.queue.write_buffer(
+            &scene.vertices,
+            0,
+            bytemuck::cast_slice(&[triangle(0.0, a), triangle(10.0, b)]),
+        );
+        let mode = if step == 200 { Build } else { Update };
+        submit_update(&ctx, scene.encode_full(&ctx, mode, Update), true);
+        if step % 25 == 0 || step == 299 || step == 200 {
+            assert_eq!(scene.trace(&ctx), [Some(a), Some(b)], "step {step}");
+        }
+    }
 }
