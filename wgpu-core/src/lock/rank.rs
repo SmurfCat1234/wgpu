@@ -107,6 +107,7 @@ macro_rules! define_lock_ranks {
 define_lock_ranks! {
     // Non-leaf ranks, in topological order.
     rank INSTANCE_DEVICES "InstanceDevices" followed by {
+        DEVICE_BUILD_SCRATCH,
         DEVICE_SNATCHABLE_LOCK,
         DEVICE_COMMAND_INDICES,
         QUEUE_PENDING_WRITES,
@@ -124,6 +125,7 @@ define_lock_ranks! {
     // and SHARED_TRACKER_INDEX_ALLOCATOR_INNER to cover Texture::new.
     // We do not expect all of these to be exercised in CI.
     rank SURFACE_PRESENTATION "Surface::presentation" followed by {
+        DEVICE_BUILD_SCRATCH,
         DEVICE_SNATCHABLE_LOCK,
         DEVICE_COMMAND_INDICES,
         QUEUE_PENDING_WRITES,
@@ -148,6 +150,7 @@ define_lock_ranks! {
         BLAS_COMPACTION_STATE,
         BLAS_LAST_BUILD,
         COMMAND_ALLOCATOR_FREE_ENCODERS,
+        DEVICE_BUILD_SCRATCH,
         BUFFER_BIND_GROUPS,
         BUFFER_INITIALIZATION_STATUS,
         BUFFER_POOL,
@@ -172,6 +175,7 @@ define_lock_ranks! {
         BLAS_BUILT_INDEX,
         BLAS_LAST_BUILD,
         COMMAND_ALLOCATOR_FREE_ENCODERS,
+        DEVICE_BUILD_SCRATCH,
         DEVICE_DEFERRED_DESTROY,
         DEVICE_TRACE,
         QUERY_SET_INITIALIZED_SLOTS,
@@ -191,11 +195,13 @@ define_lock_ranks! {
         BLAS_COMPACTION_STATE,
         BLAS_LAST_BUILD,
         BUFFER_POOL,
+        DEVICE_BUILD_SCRATCH,
         DEVICE_TRACE,
         DEVICE_USAGE_SCOPES,
         SHARED_TRACKER_INDEX_ALLOCATOR_INNER,
     }
     rank QUEUE_PENDING_WRITES "Queue::pending_writes" followed by {
+        DEVICE_BUILD_SCRATCH,
         BUFFER_MAP_STATE,
         DEVICE_TRACKERS,
         COMMAND_ALLOCATOR_FREE_ENCODERS,
@@ -249,6 +255,7 @@ define_lock_ranks! {
     rank BUFFER_BIND_GROUPS "Buffer::bind_groups" followed by { }
     rank BUFFER_INITIALIZATION_STATUS "Buffer::initialization_status" followed by { }
     rank BUFFER_POOL "BufferPool::buffers" followed by { }
+    rank DEVICE_BUILD_SCRATCH "Device::build_scratch" followed by { }
     rank DEVICE_DEFERRED_DESTROY "Device::deferred_destroy" followed by { }
     rank DEVICE_LOST_CLOSURE "Device::device_lost_closure" followed by { }
     rank DEVICE_TRACE "Device::trace" followed by { }

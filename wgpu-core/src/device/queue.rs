@@ -246,6 +246,13 @@ impl Queue {
         Vec<BlasCompactReadyPendingClosure>,
         bool,
     ) {
+        let unused_scratch = self
+            .device
+            .build_scratch
+            .lock()
+            .take_unused(submission_index);
+        drop(unused_scratch);
+
         let mut life_tracker = self.lock_life();
         let submission_closures = life_tracker.triage_submissions(submission_index);
 
@@ -337,7 +344,7 @@ pub type SubmittedWorkDoneClosure = Box<dyn FnOnce() + 'static>;
 #[derive(Debug)]
 pub enum TempResource {
     StagingBuffer(FlushedStagingBuffer),
-    ScratchBuffer(ScratchBuffer),
+    ScratchBuffer(Arc<ScratchBuffer>),
     DestroyedBuffer(DestroyedBuffer),
     DestroyedTexture(DestroyedTexture),
     DestroyedQuerySet(DestroyedQuerySet),
