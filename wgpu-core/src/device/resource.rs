@@ -272,6 +272,7 @@ pub struct Device {
     pub(crate) ordered_texture_usages: wgt::TextureUses,
     pub(crate) instance_flags: wgt::InstanceFlags,
     pub(crate) deferred_destroy: Mutex<Vec<DeferredDestroy>>,
+    pub(crate) build_scratch: Mutex<crate::scratch::SharedScratch>,
     pub(crate) usage_scopes: UsageScopePool,
     pub(crate) indirect_validation: Option<crate::indirect_validation::IndirectValidation>,
     // Optional so that we can late-initialize this after the queue is created.
@@ -324,6 +325,7 @@ impl Drop for Device {
         if let Some(timestamp_normalizer) = self.timestamp_normalizer.take() {
             timestamp_normalizer.dispose(self.raw.as_ref());
         }
+        self.build_scratch.lock().destroy(self.raw.as_ref());
         unsafe {
             self.raw.destroy_buffer(zero_buffer);
             self.raw.destroy_bind_group_layout(empty_bgl);
@@ -557,6 +559,7 @@ impl Device {
             ordered_texture_usages,
             instance_flags,
             deferred_destroy: Mutex::new(rank::DEVICE_DEFERRED_DESTROY, Vec::new()),
+            build_scratch: Mutex::new(rank::DEVICE_BUILD_SCRATCH, Default::default()),
             usage_scopes: Mutex::new(rank::DEVICE_USAGE_SCOPES, Default::default()),
             timestamp_normalizer: OnceCellOrLock::new(),
             indirect_validation,
@@ -5443,6 +5446,9 @@ impl Device {
         // moved into the appropriate buckets, so this function just needs to
         // initiate movement into those buckets, and it can do that by calling
         // "destroy" on all the resources we know about.
+
+        let scratch = self.build_scratch.lock().release();
+        drop(scratch);
 
         // During these iterations, we discard all errors. We don't care!
         let trackers = self.trackers.lock();
